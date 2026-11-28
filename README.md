@@ -40,7 +40,7 @@ This command downloads and converts `KarimT/Relief-Depth` into `data/relief_dept
 Requires **Python 3.10+** (tested on Python 3.12).
 
 ```bash
-git clone [https://github.com/Jadid-Hossain/3dRelief.git](https://github.com/Jadid-Hossain/3dRelief.git)
+git clone https://github.com/Jadid-Hossain/3dRelief.git
 cd 3dRelief
 
 # Create and activate virtual environment
@@ -51,7 +51,7 @@ python -m venv .venv
 # source .venv/bin/activate
 
 # Install dependencies
-pip install torch==2.6.0 --index-url [https://download.pytorch.org/whl/cpu](https://download.pytorch.org/whl/cpu)
+pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 
 # Run test suite
