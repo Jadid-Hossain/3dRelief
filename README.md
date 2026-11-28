@@ -1,169 +1,282 @@
-# ReliefForge — Fine-Tuned 2D Image to 2.5D/3D CNC Relief File Generation
+# 3dRelief — Fine-Tuned 2D Image to 3D CNC Relief Generation System
 
-Final project for the **Certification in Machine Learning and Deep Learning (SICIP, BRAC University)** — domain: *Other* (custom ML system for digital manufacturing).
 
-## 1. Project overview
 
-**Problem.** CNC carving of furniture panels, doors and ornaments needs a relief height file (a height field `Z = f(X, Y)` that a 3-axis router follows). Modelling it by hand in CAD is slow.
+**Student:** MD. JADID HOSSAIN SANIM · **Trainee ID:** 1000129287  
+**Repository:** https://github.com/Jadid-Hossain/3dRelief  
 
-**System.** The user uploads a 2D design image (flat ornament, B/W line art, or a photo of a carved panel) plus physical parameters (width, relief depth, base thickness, tool diameter). A fine-tuned **Depth Anything V2 Small** (DINOv2 ViT-S, 24.8M params, Apache-2.0) predicts the relief height. Large inputs are processed with **tile-fusion inference** (518-px tiles, 45 % overlap, aligned and feather-fused with a global pass — effective resolution up to 1400 px on CPU / 2048 px on GPU), and phone photos can optionally be normalized first (studio-relight cleanup) before prediction.
+---
 
-**Expected output.** A 16-bit height map (`relief_heightmap_16bit.tiff`), a **watertight** solid mesh in millimetres (`relief.stl/.obj/.3mf`), `relief_meta.json` (physical scale + validation report), and manufacturing warnings — downloadable from the web app. Height from one image is *relative and plausible*; "AI draft + human review" is the intended workflow.
+## 1. Project Overview
 
-## 2. Dataset
+- **Problem Statement:** Three-axis CNC carving of furniture panels, doors, and decorative ornaments requires an accurate relief height field $Z = f(X, Y)$. Creating these 3D relief models manually in CAD/sculpting software is slow and requires specialized modelling skills.
+- **System:** **3dRelief** converts a single 2D decorative design image (flat ornament, monochrome line art, or carved panel photograph) and physical CNC parameters (panel width, relief depth, base thickness, tool diameter) into machinable 3D relief files. Its core predictor is a fine-tuned **Depth Anything V2 Small** Transformer (DINOv2 ViT-S backbone + DPT head, 24.8M parameters), enhanced with overlapping **518-px tile-fusion inference** and optional studio-relighting preprocessing for harshly lit photographs.
+- **Expected Output:** A 16-bit height map (`relief_heightmap_16bit.tiff`), watertight millimetre-scaled 3D meshes (`relief.stl`, `relief.obj`, `relief.3mf`), a physical metadata sidecar (`relief_meta.json`), live interactive 3D previews, and machinability warnings—downloadable as a ZIP bundle from the Dockerized Gradio UI.
 
-| | |
-|---|---|
-| **Primary (real)** | [KarimT/Relief-Depth](https://huggingface.co/datasets/KarimT/Relief-Depth) — 807 relief scenes from Sketchfab museum 3D models (British Museum, MET, …), each rendered under 5 lightings with **depth rendered from the real geometry**: 8,070 RGB–depth pairs, 768×768, 16-bit depth. Dataset splits respected: 689 train / 89 val / 84 test scenes. |
-| **Auxiliary (synthetic)** | Our procedural generator (`src/synth/`): 1,500 ornamental scenes with exact height labels (families: floral, botanical, scroll, border, medallion, panel) rendered in 4 styles (wood/clay/flat/B&W). |
-| **Why it fits** | Paired (image → relief height) data does not exist for this task anywhere else; Relief-Depth gives real relief geometry, the synthetic set anchors the height convention and covers flat/BW inputs. Training mixes ~65 % real + ~35 % synthetic. |
-| **Licence** | Relief-Depth sources are mostly museum CC-BY-NC → fine for this course/research; **not** for a commercial product (documented in §11). |
+---
 
-**Fetch / build into `data/` (never committed; `data/` is git-ignored):**
+## 2. Dataset & Data Fetching
+
+| Component | Details |
+| :--- | :--- |
+| **Primary Real Dataset** | [KarimT/Relief-Depth](https://huggingface.co/datasets/KarimT/Relief-Depth) (Hugging Face Hub) — 807 museum relief scenes digitized from real 3D geometry (British Museum, MET, Sketchfab) rendered under 5 lighting conditions: **8,070 RGB–depth pairs** (768×768, 8-bit RGB + 16-bit depth). Official scene-level splits are strictly preserved (**689 train / 89 val / 84 test scenes**) across *bas* (765), *sunk* (66), and *high* (32) reliefs. |
+| **Auxiliary Synthetic Dataset** | Procedural relief generator (`src/synth/`): **1,500 ornamental scenes** with exact ground-truth height labels across 6 design families (*floral, botanical, scroll, border, medallion, panel*) and 4 render styles (*wood, clay, flat colour, B/W*). |
+| **Why It Fits** | `Relief-Depth` provides real 3D relief geometry under varied lighting, while the procedural dataset anchors the flat-base CNC height convention and covers flat/line-art designs. Training mixes **~65% real + ~35% synthetic** views per epoch. |
+| **Licence Note** | `Relief-Depth` originates from museum models primarily under CC-BY-NC licences—suitable for academic/certification work (commercial deployment requires retraining on commercially cleared or synthetic-only data; see §11). |
+
+**Automatic Data Fetching into `data/`** (`data/` is excluded via `.gitignore` and never committed to GitHub):
 
 ```bash
 python src/data_download.py --relief-depth --real-out data/relief_depth \
     --out data/relief_dataset --n-scenes 1500 --workers 4 --textures
 ```
 
-Downloads and converts Relief-Depth (~11 GB), generates the synthetic set, and fetches ~10 CC0 albedo textures (ambientCG). Data exploration: `notebooks/exploration.ipynb`.
+This command downloads and converts `KarimT/Relief-Depth` into `data/relief_depth/`, generates the seeded auxiliary synthetic set into `data/relief_dataset/`, and fetches CC0 albedo textures for rendering. Exploratory analysis is available in `notebooks/exploration.ipynb`.
 
-## 3. Setup
+---
 
-Python **3.10+** (tested on 3.12; Kaggle uses its preinstalled stack).
+## 3. Environment Setup
+
+Requires **Python 3.10+** (tested on Python 3.12).
 
 ```bash
-git clone https://github.com/<YOUR_USERNAME>/reliefforge.git
-cd reliefforge
-python -m venv .venv && .venv/Scripts/activate        # source .venv/bin/activate on Linux
-pip install torch --index-url https://download.pytorch.org/whl/cpu
+git clone [https://github.com/Jadid-Hossain/3dRelief.git](https://github.com/Jadid-Hossain/3dRelief.git)
+cd 3dRelief
+
+# Create and activate virtual environment
+python -m venv .venv
+# Windows (PowerShell):
+.\.venv\Scripts\Activate.ps1
+# Linux / macOS:
+# source .venv/bin/activate
+
+# Install dependencies
+pip install torch==2.6.0 --index-url [https://download.pytorch.org/whl/cpu](https://download.pytorch.org/whl/cpu)
 pip install -r requirements.txt
-pytest tests/ -q        # 169 tests (downloads the zero-shot weights on first use)
+
+# Run test suite
+pytest tests/ -q
 ```
 
-## 4. Training (MLflow-tracked, two stages)
+---
+
+## 4. Model Training (Two-Stage Fine-Tuning)
+
+Training runs in two MLflow-tracked stages:
 
 ```bash
+# Stage A: Decoder-only warm-up (backbone frozen, 2,000 steps)
 python src/train.py --config configs/stage_a.yaml --data data/relief_dataset --real-root data/relief_depth
+
+# Stage B: Full fine-tuning (all layers unfrozen, 8,000 steps)
 python src/train.py --config configs/stage_b.yaml --data data/relief_dataset --real-root data/relief_depth \
     --stage-a-dir artifacts/train_a/export
 ```
 
-Key hyperparameters: **Stage A** freezes the DINOv2 encoder, trains the DPT neck/head at LR 1e-4 (2,000 steps); **Stage B** trains all weights — encoder 1e-5, decoder 5e-5 (8,000 steps). Batch 8, AdamW (weight decay 1e-4), warmup 300 + cosine schedule, AMP fp16, grad-clip 1.0, EMA 0.999. Loss: median/MAD-normalized L1 + multi-scale gradient matching + a normal loss with physical `κ = depth_mm × px_per_mm × view_scale` (float32 outside autocast). Loss weights: `L = 1.0·L_h + 0.5·L_g + 0.1·L_n`. On Kaggle use `notebooks/kaggle/nb01→nb02→nb03` (GPU T4 ×2, one GPU used).
+**Key Hyperparameters & Loss Design:**
+- **Stage A:** Frozen DINOv2 ViT-S encoder; DPT neck + depth head trained at `lr = 1e-4` for 2,000 steps.
+- **Stage B:** All parameters unfrozen with differential learning rates (`lr_encoder = 1e-5`, `lr_decoder = 5e-5`) for 8,000 steps on a Kaggle T4 GPU (`notebooks/kaggle/`).
+- **Optimization:** AdamW (`weight_decay = 1e-4`), 300-step linear warm-up + cosine decay, batch size `8`, FP16 AMP with gradient clipping (`1.0`), and EMA weight averaging (`decay = 0.999`).
+- **Composite Loss (float32 outside autocast):** $\mathcal{L} = 1.0\,\mathcal{L}_h + 0.5\,\mathcal{L}_g + 0.1\,\mathcal{L}_n$ — foreground-weighted L1 after per-image median/MAD normalization ($\mathcal{L}_h$), 4-level multi-scale gradient matching ($\mathcal{L}_g$), and physical surface-normal cosine error ($\mathcal{L}_n$).
 
-## 5. MLflow tracking
+---
 
-`mlruns/` **is committed** (required evidence; only weight binaries are git-ignored — regenerable via §4).
+## 5. MLflow Experiment Tracking
 
-```bash
-export MLFLOW_ALLOW_FILE_STORE=true        # mlflow ≥ 3.18 file-store opt-in
-mlflow ui --backend-store-uri file:///$(pwd)/mlruns    # http://127.0.0.1:5000
+The **`mlruns/`** directory is committed to the repository (not git-ignored) so reviewers can inspect all experiment runs, parameters, and metrics directly. Large model checkpoints are excluded per repository policy and regenerated via §4.
+
+**Start MLflow UI locally:**
+
+```powershell
+# Windows (PowerShell)
+$env:MLFLOW_ALLOW_FILE_STORE = "true"
+mlflow ui --host 0.0.0.0 --port 5000
 ```
 
-- **Experiments/runs (≥ 2 required):** `ReliefForge-Finetune` — `stage_a_decoder_only`, `stage_b_full_finetune`; `ReliefForge-Eval` — `zeroshot_baseline`, `stage_a`, `stage_b` (5 runs).
-- **Params:** full flattened config (LRs, steps, batch, loss weights, EMA, stage). **Metrics:** `train_loss/L_h/L_g/L_n`, `lr_encoder/decoder`, `images_per_s` (every 100 steps) and `val_MAE_norm`, `val_normal_err_deg`, `val_pearson`; eval runs log MAE/SSIM/normal-error/R_detail/Pearson per model and resolution. **Artifacts:** `history.csv`, eval CSVs, figures, model export.
-- Transparency: on Kaggle the runs stored only tags (an mlflow 3.18 API change); the real numbers were re-logged locally with the original Kaggle run ids in the tags (`scripts/recover_mlflow_evidence.py`).
+```bash
+# Linux / macOS
+export MLFLOW_ALLOW_FILE_STORE=true
+mlflow ui --host 0.0.0.0 --port 5000
+```
 
-**MLflow screenshots**
+*(Optional — run MLflow UI directly via the project Docker image:)*
+```bash
+docker run --rm -p 5000:5000 -e MLFLOW_ALLOW_FILE_STORE=true -v "$(pwd)/mlruns:/app/mlruns" \
+    3drelief-app:1.0 mlflow ui --host 0.0.0.0 --port 5000
+```
 
-![MLflow runs](screenshots/mlflow_runs.png)
-*`screenshots/mlflow_runs.png` — the MLflow experiments page (ReliefForge-Finetune + ReliefForge-Eval).*
+Open **http://127.0.0.1:5000** to inspect the logged experiments:
+- **Experiments & Runs:** `ReliefForge-Finetune` (`stage_a_decoder_only`, `stage_b_full_finetune`) and `ReliefForge-Eval` (zero-shot vs. fine-tuned benchmarks and resolution sweeps).
+- **Logged Parameters:** `lr.encoder`, `lr.decoder`, `stage`, `model`, batch size, loss weights, and EMA decay.
+- **Logged Metrics:** `val_MAE_norm`, `val_RMSE_norm`, `val_SSIM`, `val_normal_err_deg`, `val_R_detail`, and `val_pearson`.
+- **Best Run:** `stage_b_full_finetune` achieved the lowest validation MAE (`0.1691` vs. `0.1829` for Stage A) and highest detail retention (`0.9499` vs. `0.8050`).
 
-![Training result](screenshots/training_result.png)
-*`screenshots/training_result.png` — run detail with logged metrics.*
+![MLflow Experiment Runs](screenshots/mlflow_runs.png)
+*`screenshots/mlflow_runs.png` — MLflow dashboard comparing Stage A and Stage B runs with logged validation metrics and hyperparameters.*
 
-## 6. Evaluation
+---
+
+## 6. Evaluation & Results
 
 ```bash
-# primary: real Relief-Depth held-out test split
+# Evaluate zero-shot baseline vs. fine-tuned model on real Relief-Depth test split
 python src/evaluate.py --data data/relief_dataset --real data/relief_depth --zero-shot
 python src/evaluate.py --data data/relief_dataset --real data/relief_depth --model artifacts/train_b/export --label stage_b
-# resolution study + synthetic exact-label test
+
+# Multi-resolution sweep (S = 518, 756, 1036)
 python src/evaluate.py --data data/relief_dataset --model artifacts/train_b/export --sizes 518 756 1036
 ```
 
-Results on the real test split (168 pairs, after the production normalization):
+**Quantitative Results on Held-Out Real Test Split (168 pairs, production normalization):**
 
-| Model | S | MAE_norm | RMSE_norm | SSIM | normal err (°) | R_detail | Pearson |
-|---|---|---|---|---|---|---|---|
-| Zero-shot DAv2-S | 518 | 0.2417 | 0.2958 | 0.5318 | 1.27 | 0.594 | 0.4843 |
-| Fine-tuned Stage A | 518 | 0.1829 | 0.2334 | 0.7583 | 1.20 | 0.805 | 0.6070 |
-| **Stage B (EMA)** | **518** | **0.1691** | **0.2185** | **0.7691** | **1.21** | **0.9499** | **0.6398** |
-| Stage B | 756 | 0.1685 | 0.2179 | 0.7932 | 0.87 | 0.9372 | 0.6446 |
-| Stage B | 1036 | 0.1717 | 0.2220 | 0.8044 | 0.70 | 0.8994 | 0.6363 |
+| Model | Size ($S$) | MAE_norm ↓ | RMSE_norm ↓ | SSIM ↑ | Normal Err (°) ↓ | $R_{\text{detail}}$ ↑ | Pearson ↑ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Zero-shot DAv2-S | 518 | 0.2417 | 0.2958 | 0.5318 | 1.27 | 0.5940 | 0.4843 |
+| Zero-shot DAv2-S | 756 | 0.2375 | 0.2892 | 0.5489 | 0.94 | 0.5020 | 0.4886 |
+| Zero-shot DAv2-S | 1036 | 0.2291 | 0.2796 | 0.5608 | 0.76 | 0.4590 | 0.5073 |
+| Stage A (Decoder-Only) | 518 | 0.1829 | 0.2334 | 0.7583 | 1.20 | 0.8050 | 0.6070 |
+| **Stage B (EMA Fine-Tuned)** | **518** | **0.1691** | **0.2185** | **0.7691** | **1.21** | **0.9499** | **0.6398** |
+| **Stage B (EMA Fine-Tuned)** | **756** | **0.1685** | **0.2179** | **0.7932** | **0.87** | **0.9372** | **0.6446** |
+| Stage B (EMA Fine-Tuned) | 1036 | 0.1717 | 0.2220 | 0.8044 | 0.70 | 0.8994 | 0.6363 |
 
-**Interpretation.** The zero-shot model does not know the project's height convention (background = base plane, ornaments raised) and confuses shading with height. Fine-tuning fixes exactly that: normalized MAE −30 % (0.242 → 0.169), SSIM 0.53 → 0.77, detail retention 0.59 → 0.95. In CNC terms (300 mm panel, 8 mm depth): ≈ 1.35 mm average height error vs ≈ 1.93 mm zero-shot. Plots: `results/comparison_chart.png`, `results/resolution_study.png`, `results/qualitative.png`.
+**Interpretation:**
+- At the default inference size ($S=518$), two-stage fine-tuning cuts normalized height **MAE by 30.0%** (`0.2417 → 0.1691`), raises **SSIM from `0.5318` to `0.7691`**, boosts **detail retention by 60%** (`0.594 → 0.9499`), and improves **Pearson correlation by 32%** (`0.4843 → 0.6398`).
+- On a 300 mm CNC panel with 8 mm relief depth, average height error drops from **~1.93 mm** (zero-shot) to **~1.35 mm** (Stage B).
+- Per relief type (Stage B, $S=518$): `MAE_norm` is **0.087** (*high*), **0.134** (*sunk*), and **0.178** (*bas*). Across resolutions, **$S=756$** achieves the best overall balance of accuracy and sharpness.
 
-## 7. Course techniques used (and where)
+![Qualitative Evaluation Results](screenshots/training_result.png)
+*`screenshots/training_result.png` — Qualitative comparison on held-out relief scenes (columns left to right: Input Image | Ground Truth | Zero-shot Baseline | Fine-Tuned Stage B Model).*
 
-Mapped to the course outline (Certification in ML and Deep Learning, SICIP Batch 01):
+---
 
-| Course topic | Where used |
-|---|---|
-| Neural networks & deep learning (backpropagation, activation functions, gradient-descent optimizers) | End-to-end fine-tuning by backpropagation, AdamW + warmup/cosine schedule, GELU/ReLU activations (`src/ml/trainer.py`) |
-| CNNs (convolutions, pooling, ResNet-style residual blocks) | DPT neck/head fully convolutional with residual layers; ViT patch embedding is a strided convolution (`src/reliefkit/model.py`) |
-| Transformers (self-attention, pretrained encoders) | DINOv2 ViT-S Transformer encoder as the backbone, fine-tuned for relief height (`src/ml/trainer.py`) |
-| Transfer learning & fine-tuning; domain adaptation | Two-stage fine-tuning of pretrained Depth Anything V2; hybrid real + synthetic data (`src/ml/trainer.py`, `src/ml/dataset.py`, `src/ml/realdata.py`) |
-| Regularization techniques | Weight decay 1e-4, grad-clip 1.0, weight EMA 0.999, data augmentation (`src/ml/trainer.py`, `src/ml/ema.py`) |
-| Hyperparameter tuning | Stage A vs B LR settings as separate MLflow runs; resolution study S ∈ {518, 756, 1036} (`configs/`, `src/evaluate.py`) |
-| Scalability & deployment: MLflow, Docker, model serving | `src/ml/tracking.py`; `Dockerfile`, `app/app.py` |
-| Model evaluation & error analysis | MAE/RMSE, SSIM, normal angular error, R_detail, Pearson + per relief-type/lighting/resolution breakdowns (`src/ml/metrics.py`, `src/ml/evaluate.py`) |
-| Ethical considerations (data provenance, responsible use) | Licence audit of Relief-Depth (CC-BY-NC), commercial-use restriction documented (§11) |
+## 7. Course Techniques Used
 
-Not applicable to this task (not forced in): RNN/LSTM (no sequential data), GAN/VAE and reinforcement learning (procedural generation + regression used instead), SHAP/LIME (dense prediction; per-relief-type error analysis used instead).
+| Course Technique | Implementation Location |
+| :--- | :--- |
+| Transfer learning (two-stage fine-tuning) | `src/ml/trainer.py` (Stage A decoder warm-up, Stage B full fine-tune) |
+| Vision Transformer (DINOv2 ViT-S) & CNN DPT head | `src/reliefkit/model.py`, `src/ml/trainer.py` |
+| Custom multi-term regression loss design | `src/ml/losses.py` (scale-shift invariant L1, multi-scale gradients, surface normals) |
+| Regularization & optimization (AdamW, AMP, EMA, cosine LR) | `src/ml/trainer.py`, `src/ml/ema.py` |
+| Data pipeline, augmentation & procedural generation | `src/ml/dataset.py`, `src/ml/realdata.py`, `src/synth/` |
+| Hyperparameter tuning & resolution sweep | `configs/stage_a.yaml`, `configs/stage_b.yaml`, `src/evaluate.py` |
+| MLflow experiment tracking | `src/ml/tracking.py`, `src/train.py`, `src/evaluate.py` |
+| Quantitative evaluation & error analysis | `src/ml/metrics.py`, `src/ml/evaluate.py` |
+| Dockerization & Gradio UI model serving | `Dockerfile`, `app/app.py` |
 
-## 8. Docker prediction app
+---
+
+## 8. Dockerized Prediction App & Demo Screenshots
+
+**Build and run with Docker:**
 
 ```bash
-docker build -t reliefforge-app:1.0 .
-docker run -p 7860:7860 reliefforge-app:1.0                        # zero-shot weights baked in
-docker run -p 7860:7860 -v /path/to/export:/models/finetuned reliefforge-app:1.0   # + fine-tuned
+# Build Docker image
+docker build -t 3drelief-app:1.0 .
+
+# Run Dockerized Gradio prediction app
+docker run --rm -p 7860:7860 3drelief-app:1.0
+
+# Optional: mount fine-tuned weights directory
+docker run --rm -p 7860:7860 -v /path/to/export:/models/finetuned 3drelief-app:1.0
 ```
 
-Open **http://localhost:7860** — the **3dRelief** UI. Upload a design image (ornament photo or flat design PNG), optionally enable photo cleanup, set width/depth/base/tool, press **Generate relief**. The app shows the shaded height, a **live 3D preview with material presets** (clay, gold, bronze, wood, silver) and lighting presets (exported as a styled GLB), a built-in tutorial, and a downloadable ZIP (STL/OBJ/3MF + 16-bit TIFF + sidecar); a **Stop & Reset** button clears the workspace. Local run without Docker: `python app/app.py`. CLI: `python src/predict.py design.png out/ --mode B --width 300 --depth 8 --tool 1.0`.
+**Local execution (without Docker) & CLI:**
 
-**Demo screenshots**
+```bash
+# Launch Gradio UI locally
+python app/app.py
 
-![Demo output](screenshots/demo_output.png)
-*`screenshots/demo_output.png` — prediction UI: uploaded design → shaded relief, 3D preview, generated files.*
-
-![Docker app running](screenshots/docker_app_running.png)
-*`screenshots/docker_app_running.png` — the Docker-served app working end-to-end.*
-
-## 9. Repository structure
-
-```
-README.md  final_report.md  requirements.txt  .gitignore  .gitattributes  Dockerfile
-configs/          config.yaml, stage_a.yaml, stage_b.yaml
-src/              data_download.py, generate_dataset.py, train.py, evaluate.py, predict.py
-                  reliefkit/ (inference library)  synth/ (generator)  ml/ (training/eval)
-app/app.py        3dRelief — Gradio prediction UI (materials + lighting presets, GLB 3D
-                  preview, tutorial, workspace reset; served with Docker)
-notebooks/        exploration.ipynb, kaggle/{nb01_generate_dataset, nb02_train, nb03_evaluate}
-tests/            169 pytest tests
-src/reliefkit/    also tile_fusion.py (tiled high-res inference) and studio_relight.py
-                  (optional photo cleanup before prediction)
-mlruns/           MLflow evidence (committed, not ignored)
-screenshots/      mlflow_runs.png, training_result.png, demo_output.png, docker_app_running.png
-results/          evaluation CSVs, comparison/resolution charts, qualitative figure
-report/           SICIP_NAME_ID.docx → exported as SICIP_NAME_ID.pdf
-models/ data/ artifacts/   empty in git (data & weights never committed)
+# Single-image CLI inference
+python src/predict.py path/to/design.png out/ --mode B --width 300 --depth 8 --tool 1.0
 ```
 
-## 10. Reproduce from a fresh clone
+**How to Use the App:**
+1. Open **http://localhost:7860** in your browser.
+2. Upload any 2D ornament image or carved panel photo (`JPG`, `PNG`, or `WEBP`).
+3. Configure physical CNC parameters (panel width, relief depth, base thickness, tool diameter) and optionally enable studio-relight preprocessing.
+4. Click **Generate 3D Relief** to inspect the interactive 3D preview (with *Matte Clay, Polished Gold, Antique Bronze, Carved Wood,* and *Brushed Silver* material/lighting presets), review machinability warnings, and download the complete ZIP (`STL`, `OBJ`, `3MF`, 16-bit `TIFF`, and `JSON` metadata).
 
-1. Install (§3) → 2. Fetch/build data into `data/` (§2) → 3. Train Stage A then B (§4) → 4. Review MLflow runs (§5) → 5. Evaluate (§6) → 6. Build & run the Docker app (§8). Compute: dataset ~30 min CPU, training ~2–3 h on one Kaggle T4, evaluation ~20 min GPU.
+### Prediction UI & 3D Output Screenshots
 
-## 11. Limitations
+![3dRelief Gradio Demo Output 1](screenshots/demo_output.png)
+*`screenshots/demo_output.png` — 3dRelief Gradio interface showing uploaded input image, CNC parameter controls, and generated 3D relief output.*
 
-- Single-image height is **relative, not measured**; human review + sliders (depth, invert, smoothing, transition width) stay in the loop.
-- Domain: ornamental relief carving. Faces, figures, animals, lettering and general photos are out-of-distribution; strongly perspective phone photos are not rectified.
-- No undercuts (height field), no G-code/toolpaths, no STEP or proprietary CAM formats; no physical carving validation was performed.
-- CC-BY-NC training data → the fine-tuned weights are for course/research use; a commercial product must retrain (the synthetic-only pipeline in this repo can regenerate licence-clean weights).
-- CPU inference defaults to 518 px (~2 s/image); higher sizes are slower.
+![3dRelief Gradio Demo Output 2](screenshots/demo_output2.png)
+*`screenshots/demo_output2.png` — Interactive 3D relief preview with material rendering and export outputs.*
 
-**Future improvements:** the client workshop's own hand-made reliefs (`src/ml/clientdata.py` importer already exists — also makes the weights commercially clean), more real data by rendering additional CC0 models, a brush-based height editor, tile-based inference for very large panels, a resolution fine-tune (Stage C) and CAM/toolpath integration.
+### Dockerized App Running End-to-End
 
-## 12. Final report
+![Dockerized 3dRelief App Running](screenshots/docker_app_running.png)
+*`screenshots/docker_app_running.png` — Docker container running `3drelief-app:1.0` on port 7860 alongside the live Gradio prediction interface.*
 
-`final_report.md` (source) and the completed faculty template `report/SICIP_NAME_ID.docx`, exported as **`report/SICIP_NAME_ID.pdf`** for submission.
+---
+
+## 9. Repository Structure
+
+```text
+3dRelief/
+├── README.md
+├── SICIP_MD_JADID_HOSSAIN_SANIM_1000129287.pdf
+├── requirements.txt
+├── .gitignore
+├── Dockerfile
+├── configs/
+│   ├── config.yaml
+│   ├── stage_a.yaml
+│   └── stage_b.yaml
+├── src/
+│   ├── data_download.py
+│   ├── train.py
+│   ├── evaluate.py
+│   ├── predict.py
+│   ├── reliefkit/        # Inference, tile-fusion, studio-relight & watertight mesh engine
+│   ├── synth/            # Procedural ornamental relief dataset generator
+│   └── ml/               # Training, losses, EMA, metrics & MLflow tracking
+├── app/
+│   └── app.py            # 3dRelief Gradio web studio (served via Docker)
+├── notebooks/
+│   ├── exploration.ipynb
+│   └── kaggle/           # Kaggle GPU training & evaluation notebooks
+├── tests/                # Automated pytest test suite
+├── mlruns/               # Committed MLflow experiment tracking evidence
+├── screenshots/
+│   ├── mlflow_runs.png
+│   ├── training_result.png
+│   ├── demo_output.png
+│   ├── demo_output2.png
+│   └── docker_app_running.png
+├── models/               # Empty in git (.gitkeep); large weights excluded
+├── data/                 # Empty in git (.gitkeep); fetched via src/data_download.py
+└── artifacts/            # Lightweight evaluation figures & CSV summaries
+```
+
+---
+
+## 10. Reproducing from a Fresh Clone
+
+1. **Install dependencies** 
+2. **Fetch and build dataset into `data/`** using `src/data_download.py`
+3. **Train Stage A then Stage B** with `src/train.py`
+4. **Review MLflow runs** via `mlflow ui` on the committed `mlruns/` store
+5. **Evaluate models** with `src/evaluate.py`
+6. **Build and run the Docker prediction app** on port `7860`
+
+---
+
+## 11. Limitations & Future Improvements
+
+**Limitations:**
+- **Relative Height Estimation:** Monocular depth prediction provides visually plausible relative relief depth rather than laser-scanned metric geometry; human review via parameter sliders remains advisable before machining.
+- **Domain Scope:** Fine-tuning targets ornamental architectural and furniture reliefs; human portraits, fine lettering, and strongly skewed perspective photographs remain out-of-distribution.
+- **3-Axis Height-Field Constraints:** Outputs represent 3-axis height fields without undercuts, G-code toolpaths, or physical CNC router verification.
+- **Dataset Licensing:** `KarimT/Relief-Depth` derives from museum scans predominantly under CC-BY-NC licences—suitable for academic certification, whereas commercial deployment requires retraining on commercially cleared or synthetic-only data.
+- **CPU Inference Latency:** High-resolution tile-fusion inference runs slower on CPU-only containers compared to GPU acceleration.
+
+**Future Improvements:**
+- Collect commercially licensed pairs of real carved wooden panels and frontal photos, validated with physical CNC test cuts.
+- Run Stage C high-resolution fine-tuning at 756×756 and 1036×1036 alongside systematic loss-weight hyperparameter optimization.
+- Add interactive browser-based height brushing (raise/lower/smooth), SAM-style foreground masking, and automatic perspective rectification for phone photos.
+- Integrate direct CAM toolpath/G-code preview tailored to ball-nose and V-bit cutters.
+
+---
+
